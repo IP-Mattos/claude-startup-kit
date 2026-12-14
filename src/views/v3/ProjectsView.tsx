@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Bot,
+  Cpu,
   FolderOpen,
   GitBranch,
   Info,
@@ -78,6 +79,10 @@ export function ProjectsView({
     invoke("open_in_vscode", { path }).catch((e) => setError(friendlyErrorEn(e)));
   const openTui = (path: string) =>
     invoke("open_in_tui", { path }).catch((e) => setError(friendlyErrorEn(e)));
+  const openLocalShell = (path: string) =>
+    invoke("open_local_shell", { path }).catch((e) =>
+      setError(friendlyErrorEn(e))
+    );
   const openPi = (path: string) =>
     invoke("open_in_pi", { path }).catch((e) => setError(friendlyErrorEn(e)));
   const openExplorer = (path: string) =>
@@ -220,6 +225,7 @@ export function ProjectsView({
                 git={git}
                 onOpen={() => open(p.path)}
                 onOpenTui={() => openTui(p.path)}
+                onOpenLocalShell={() => openLocalShell(p.path)}
                 onOpenPi={() => openPi(p.path)}
                 onOpenExplorer={() => openExplorer(p.path)}
                 onOpenSkills={() => openSkillRegistry(p.path)}
@@ -319,6 +325,7 @@ function ProjectListRow({
   git,
   onOpen,
   onOpenTui,
+  onOpenLocalShell,
   onOpenPi,
   onOpenExplorer,
   onOpenSkills,
@@ -328,6 +335,7 @@ function ProjectListRow({
   git: GitInfo | null;
   onOpen: () => void;
   onOpenTui: () => void;
+  onOpenLocalShell: () => void;
   onOpenPi: () => void;
   onOpenExplorer: () => void;
   onOpenSkills: () => void;
@@ -390,6 +398,14 @@ function ProjectListRow({
             aria-label={t("projects.open_in_tui")}
           >
             <SquareTerminal size={13} strokeWidth={2} />
+          </button>
+          <button
+            className="v3-btn-ghost v3-btn-sm v3-btn-icon"
+            onClick={onOpenLocalShell}
+            title={t("projects.open_local_shell")}
+            aria-label={t("projects.open_local_shell")}
+          >
+            <Cpu size={13} strokeWidth={2} />
           </button>
           <button
             className="v3-btn-ghost v3-btn-sm v3-btn-icon"

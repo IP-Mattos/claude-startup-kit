@@ -1,9 +1,17 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { CheckCircle2, Download, HelpCircle, RefreshCw, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  Download,
+  HelpCircle,
+  RefreshCw,
+  Wrench,
+  XCircle,
+} from "lucide-react";
 import { friendlyErrorEn } from "../../lib/format";
 import { useT, type StringKey } from "../../lib/i18n";
 import { IS_TAURI } from "../../lib/env";
+import { ConfirmModal } from "../../components/v3/ConfirmModal";
 
 // Payload shape of the Rust `pi_stack_status` command (src-tauri/src/lib.rs).
 // Fields are snake_case on purpose — the neighbouring GentleAiStatus struct
@@ -52,6 +60,37 @@ interface InstallStepResult {
   name: string;
   ok: boolean;
   output_tail: string;
+}
+
+// Payload shape of the Rust `local_shell_status` command
+// (src-tauri/src/local_shell.rs). Kept in snake_case to mirror the Rust struct.
+interface LocalShellStatus {
+  ollama_installed: boolean;
+  ollama_version: string | null;
+  ollama_latest: string | null;
+  ollama_running: boolean;
+  base_model_present: boolean;
+  shell_model_present: boolean;
+  pi_model_configured: boolean;
+  pi_version: string | null;
+}
+
+function isNewerVersion(latest: string | null, current: string | null): boolean {
+  if (!latest || !current) return false;
+  const parse = (v: string) =>
+    v
+      .replace(/^v/i, "")
+      .split(".")
+      .map((n) => Number.parseInt(n, 10) || 0);
+  const a = parse(latest);
+  const b = parse(current);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    if (av !== bv) return av > bv;
+  }
+  return false;
 }
 
 type RowState = "ok" | "missing" | "unknown";
@@ -122,6 +161,321 @@ function StatusRow({
         {detail && <p className="v3-gai-component-desc">{detail}</p>}
       </div>
     </li>
+  );
+}
+
+// Shared step-result list used by both Pi stack install/update and Local shell
+// repair/update so step badges and failure output render identically.
+function StepResultsList({
+  results,
+  successText,
+  stoppedText,
+  t,
+}: {
+  results: InstallStepResult[];
+  successText: string;
+  stoppedText: string;
+  t: TFunc;
+}) {
+  const allOk = results.every((r) => r.ok);
+  return (
+    <>
+      <div
+        className={allOk ? "v3-success" : "v3-error"}
+        role="status"
+        aria-live="polite"
+      >
+        {allOk ? successText : stoppedText}
+      </div>
+      <ul className="v3-list">
+        {results.map((r, i) => (
+          <li key={i} className="v3-claude-row">
+            <div className="v3-claude-row-body">
+              <div className="v3-claude-row-title">
+                <span className="v3-claude-row-name">{r.name}</span>
+                <span
+                  className={
+                    "v3-gai-status-pill " +
+                    (r.ok
+                      ? "v3-gai-status-pill-ok"
+                      : "v3-gai-status-pill-missing")
+                  }
+                >
+                  {r.ok ? (
+                    <CheckCircle2 size={11} strokeWidth={2.4} />
+                  ) : (
+                    <XCircle size={11} strokeWidth={2.4} />
+                  )}
+                  {r.ok ? t("pi.install_step_ok") : t("pi.install_step_failed")}
+                </span>
+              </div>
+              {!r.ok && r.output_tail && (
+                <p className="v3-gai-component-desc">{r.output_tail}</p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function LocalShellCard({
+  refreshNonce,
+  onStackChanged,
+  t,
+}: {
+  refreshNonce: number;
+  onStackChanged: () => void;
+  t: TFunc;
+}) {
+  const [status, setStatus] = useState<LocalShellStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [localNonce, setLocalNonce] = useState(0);
+
+  const [running, setRunning] = useState<"repair" | "update" | null>(null);
+  const [lastRun, setLastRun] = useState<"repair" | "update">("repair");
+  const [results, setResults] = useState<InstallStepResult[] | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<"repair" | "update" | null>(
+    null
+  );
+
+  useEffect(() => {
+    if (!IS_TAURI) {
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    invoke<LocalShellStatus>("local_shell_status")
+      .then((st) => {
+        if (cancelled) return;
+        setStatus(st);
+        setLoading(false);
+      })
+      .catch((e) => {
+        if (!cancelled) {
+          setError(friendlyErrorEn(e));
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshNonce, localNonce]);
+
+  const runAction = async (kind: "repair" | "update") => {
+    if (!IS_TAURI || running !== null) return;
+    setRunning(kind);
+    setLastRun(kind);
+    setResults(null);
+    setActionError(null);
+    try {
+      const cmd =
+        kind === "repair" ? "repair_local_shell" : "update_local_shell";
+      const stepResults = await invoke<InstallStepResult[]>(cmd);
+      setResults(stepResults);
+      if (kind === "update") {
+        onStackChanged();
+      } else {
+        setLocalNonce((n) => n + 1);
+      }
+    } catch (e) {
+      setActionError(friendlyErrorEn(e));
+    } finally {
+      setRunning(null);
+    }
+  };
+
+  const handleRepairClick = () => {
+    if (!status?.base_model_present) {
+      setConfirmAction("repair");
+      return;
+    }
+    void runAction("repair");
+  };
+
+  const handleUpdateClick = () => {
+    setConfirmAction("update");
+  };
+
+  const hasUpdate = status
+    ? isNewerVersion(status.ollama_latest, status.ollama_version)
+    : false;
+  const busy = running !== null;
+
+  return (
+    <article className="v3-card">
+      <header className="v3-card-head">
+        <h2 className="v3-card-title">{t("pi.local_title")}</h2>
+      </header>
+      <p className="v3-subtitle">{t("pi.local_desc")}</p>
+
+      {error && (
+        <div className="v3-error" role="alert" aria-live="assertive">
+          {error}
+        </div>
+      )}
+
+      {loading && !status ? (
+        <div className="v3-empty">{t("common.loading")}</div>
+      ) : !status ? (
+        !error && <div className="v3-empty">{t("pi.local_unavailable")}</div>
+      ) : (
+        <>
+          <ul className="v3-list">
+            <StatusRow
+              title={t("pi.local_row_ollama_title")}
+              state={status.ollama_installed ? "ok" : "missing"}
+              meta={
+                status.ollama_installed
+                  ? t("pi.local_row_ollama_meta", {
+                      version: dash(status.ollama_version),
+                    })
+                  : t("pi.local_row_ollama_missing")
+              }
+              t={t}
+            />
+            <StatusRow
+              title={t("pi.local_row_latest_title")}
+              state={status.ollama_latest ? "ok" : "unknown"}
+              meta={
+                status.ollama_latest
+                  ? t(
+                      hasUpdate
+                        ? "pi.local_row_latest_update"
+                        : "pi.local_row_latest_meta",
+                      { latest: status.ollama_latest }
+                    )
+                  : t("pi.local_row_latest_unknown")
+              }
+              t={t}
+            />
+            <StatusRow
+              title={t("pi.local_row_server_title")}
+              state={status.ollama_running ? "ok" : "missing"}
+              meta={t(
+                status.ollama_running
+                  ? "pi.local_row_server_running"
+                  : "pi.local_row_server_stopped"
+              )}
+              t={t}
+            />
+            <StatusRow
+              title={t("pi.local_row_base_model_title")}
+              state={status.base_model_present ? "ok" : "missing"}
+              meta={t(
+                status.base_model_present
+                  ? "pi.local_row_base_model_present"
+                  : "pi.local_row_base_model_missing"
+              )}
+              t={t}
+            />
+            <StatusRow
+              title={t("pi.local_row_shell_model_title")}
+              state={status.shell_model_present ? "ok" : "missing"}
+              meta={t(
+                status.shell_model_present
+                  ? "pi.local_row_shell_model_present"
+                  : "pi.local_row_shell_model_missing"
+              )}
+              t={t}
+            />
+            <StatusRow
+              title={t("pi.local_row_pi_config_title")}
+              state={status.pi_model_configured ? "ok" : "missing"}
+              meta={t(
+                status.pi_model_configured
+                  ? "pi.local_row_pi_config_present"
+                  : "pi.local_row_pi_config_missing"
+              )}
+              t={t}
+            />
+            <StatusRow
+              title={t("pi.local_row_pi_version_title")}
+              state={status.pi_version ? "ok" : "missing"}
+              meta={t("pi.local_row_pi_version_meta", {
+                version: dash(status.pi_version),
+              })}
+              t={t}
+            />
+          </ul>
+
+          <div className="v3-gai-sync-actions">
+            <button
+              type="button"
+              className="v3-btn-primary"
+              onClick={handleRepairClick}
+              disabled={busy || loading}
+            >
+              <Wrench size={13} strokeWidth={2} />
+              {running === "repair"
+                ? t("pi.local_repair_running")
+                : t("pi.local_repair_button")}
+            </button>
+            <button
+              type="button"
+              className="v3-btn-ghost"
+              onClick={handleUpdateClick}
+              disabled={busy || loading}
+            >
+              <RefreshCw size={13} strokeWidth={2} />
+              {running === "update"
+                ? t("pi.local_update_running")
+                : t("pi.local_update_button")}
+            </button>
+          </div>
+        </>
+      )}
+
+      {actionError && (
+        <div className="v3-error" role="alert" aria-live="assertive">
+          {actionError}
+        </div>
+      )}
+
+      {results && (
+        <StepResultsList
+          results={results}
+          successText={t(
+            lastRun === "repair"
+              ? "pi.local_repair_success"
+              : "pi.local_update_success"
+          )}
+          stoppedText={t("pi.local_action_stopped")}
+          t={t}
+        />
+      )}
+
+      <ConfirmModal
+        open={confirmAction !== null}
+        title={t(
+          confirmAction === "repair"
+            ? "pi.local_repair_confirm_title"
+            : "pi.local_update_confirm_title"
+        )}
+        message={t(
+          confirmAction === "repair"
+            ? "pi.local_repair_confirm_message"
+            : "pi.local_update_confirm_message"
+        )}
+        confirmLabel={t(
+          confirmAction === "repair"
+            ? "pi.local_repair_button"
+            : "pi.local_update_button"
+        )}
+        cancelLabel={t("common.cancel")}
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          const action = confirmAction;
+          setConfirmAction(null);
+          if (action) void runAction(action);
+        }}
+      />
+    </article>
   );
 }
 
@@ -372,48 +726,14 @@ export function PiView() {
             )}
 
             {installResults && (
-              <>
-                <div
-                  className={
-                    installResults.every((r) => r.ok) ? "v3-success" : "v3-error"
-                  }
-                  role="status"
-                  aria-live="polite"
-                >
-                  {installResults.every((r) => r.ok)
-                    ? t(lastRun === "install" ? "pi.install_success" : "pi.update_success")
-                    : t("pi.install_stopped")}
-                </div>
-                <ul className="v3-list">
-                  {installResults.map((r, i) => (
-                    <li key={i} className="v3-claude-row">
-                      <div className="v3-claude-row-body">
-                        <div className="v3-claude-row-title">
-                          <span className="v3-claude-row-name">{r.name}</span>
-                          <span
-                            className={
-                              "v3-gai-status-pill " +
-                              (r.ok
-                                ? "v3-gai-status-pill-ok"
-                                : "v3-gai-status-pill-missing")
-                            }
-                          >
-                            {r.ok ? (
-                              <CheckCircle2 size={11} strokeWidth={2.4} />
-                            ) : (
-                              <XCircle size={11} strokeWidth={2.4} />
-                            )}
-                            {r.ok ? t("pi.install_step_ok") : t("pi.install_step_failed")}
-                          </span>
-                        </div>
-                        {!r.ok && r.output_tail && (
-                          <p className="v3-gai-component-desc">{r.output_tail}</p>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              </>
+              <StepResultsList
+                results={installResults}
+                successText={t(
+                  lastRun === "install" ? "pi.install_success" : "pi.update_success"
+                )}
+                stoppedText={t("pi.install_stopped")}
+                t={t}
+              />
             )}
           </article>
 
@@ -431,6 +751,12 @@ export function PiView() {
           )}
         </>
       )}
+
+      <LocalShellCard
+        refreshNonce={refreshNonce}
+        onStackChanged={() => setRefreshNonce((n) => n + 1)}
+        t={t}
+      />
     </div>
   );
 }

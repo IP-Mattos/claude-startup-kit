@@ -490,6 +490,7 @@ const STRINGS = {
   },
   "projects.open_in_explorer": { en: "Open in Explorer", es: "Abrir en Explorer" },
   "projects.open_in_tui": { en: "Open in TUI", es: "Abrir en TUI" },
+  "projects.open_local_shell": { en: "Open local shell", es: "Abrir shell local" },
   "projects.open_in_pi": { en: "Open in Pi", es: "Abrir en Pi" },
   "projects.skill_registry": { en: "Skills", es: "Skills" },
   "projects.skill_registry_missing": {
@@ -898,6 +899,110 @@ const STRINGS = {
   "pi.install_stopped": {
     en: "Installation stopped — see the failed step below.",
     es: "La instalación se detuvo — mirá el paso que falló abajo.",
+  },
+  "pi.local_title": { en: "Local shell", es: "Shell local" },
+  "pi.local_desc": {
+    en: "Runs gentle-shell locally on Ollama with qwen4-pi (64K context) and Pi.",
+    es: "Ejecuta gentle-shell localmente sobre Ollama con qwen4-pi (contexto de 64K) y Pi.",
+  },
+  "pi.local_unavailable": {
+    en: "Local shell status is not available in this environment.",
+    es: "El estado de shell local no está disponible en este entorno.",
+  },
+  "pi.local_row_ollama_title": { en: "Ollama", es: "Ollama" },
+  "pi.local_row_ollama_meta": {
+    en: "Installed · version {version}",
+    es: "Instalado · versión {version}",
+  },
+  "pi.local_row_ollama_missing": { en: "Not installed", es: "No instalado" },
+  "pi.local_row_latest_title": {
+    en: "Latest Ollama release",
+    es: "Última versión de Ollama",
+  },
+  "pi.local_row_latest_meta": {
+    en: "Version {latest} (up to date)",
+    es: "Versión {latest} (al día)",
+  },
+  "pi.local_row_latest_update": {
+    en: "Version {latest} — update available",
+    es: "Versión {latest} — actualización disponible",
+  },
+  "pi.local_row_latest_unknown": {
+    en: "Unavailable (offline or unreachable)",
+    es: "No disponible (sin conexión o inaccesible)",
+  },
+  "pi.local_row_server_title": { en: "Ollama server", es: "Servidor Ollama" },
+  "pi.local_row_server_running": { en: "Running", es: "En ejecución" },
+  "pi.local_row_server_stopped": { en: "Not running", es: "Detenido" },
+  "pi.local_row_base_model_title": {
+    en: "Base model (qwen4:35b-a3b)",
+    es: "Modelo base (qwen4:35b-a3b)",
+  },
+  "pi.local_row_base_model_present": {
+    en: "Present in Ollama",
+    es: "Presente en Ollama",
+  },
+  "pi.local_row_base_model_missing": {
+    en: "Missing (downloads about 35 GB)",
+    es: "Falta (descarga unos 35 GB)",
+  },
+  "pi.local_row_shell_model_title": {
+    en: "Shell model (qwen4-pi)",
+    es: "Modelo shell (qwen4-pi)",
+  },
+  "pi.local_row_shell_model_present": {
+    en: "Present in Ollama (64K context)",
+    es: "Presente en Ollama (contexto de 64K)",
+  },
+  "pi.local_row_shell_model_missing": { en: "Missing", es: "Falta" },
+  "pi.local_row_pi_config_title": {
+    en: "Configured in Pi",
+    es: "Configurado en Pi",
+  },
+  "pi.local_row_pi_config_present": {
+    en: "ollama/qwen4-pi configured in ~/.pi/agent/models.json",
+    es: "ollama/qwen4-pi configurado en ~/.pi/agent/models.json",
+  },
+  "pi.local_row_pi_config_missing": {
+    en: "Not configured in ~/.pi/agent/models.json",
+    es: "No configurado en ~/.pi/agent/models.json",
+  },
+  "pi.local_row_pi_version_title": { en: "Pi version", es: "Versión de Pi" },
+  "pi.local_row_pi_version_meta": {
+    en: "Version {version}",
+    es: "Versión {version}",
+  },
+  "pi.local_repair_button": { en: "Repair", es: "Reparar" },
+  "pi.local_repair_running": { en: "Repairing…", es: "Reparando…" },
+  "pi.local_update_button": { en: "Update", es: "Actualizar" },
+  "pi.local_update_running": { en: "Updating…", es: "Actualizando…" },
+  "pi.local_repair_success": {
+    en: "Local shell repaired.",
+    es: "Shell local reparado.",
+  },
+  "pi.local_update_success": {
+    en: "Local shell updated.",
+    es: "Shell local actualizado.",
+  },
+  "pi.local_action_stopped": {
+    en: "Operation stopped — see the failed step below.",
+    es: "La operación se detuvo — revise el paso que falló abajo.",
+  },
+  "pi.local_repair_confirm_title": {
+    en: "Download base model?",
+    es: "¿Descargar modelo base?",
+  },
+  "pi.local_repair_confirm_message": {
+    en: "The base model qwen4:35b-a3b is missing. Repairing downloads about 35 GB and configures Ollama and Pi.",
+    es: "Falta el modelo base qwen4:35b-a3b. Reparar descargará unos 35 GB y configurará Ollama y Pi.",
+  },
+  "pi.local_update_confirm_title": {
+    en: "Update local shell?",
+    es: "¿Actualizar shell local?",
+  },
+  "pi.local_update_confirm_message": {
+    en: "Updating closes Ollama if it is running, may download about 35 GB for qwen4:35b-a3b, and updates Ollama, qwen4-pi, and Pi.",
+    es: "Actualizar cierra Ollama si está en ejecución, puede descargar unos 35 GB para qwen4:35b-a3b y actualiza Ollama, qwen4-pi y Pi.",
   },
 
   // Companions view

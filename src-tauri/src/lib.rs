@@ -14,6 +14,7 @@ use tauri::{
     Manager,
 };
 
+mod local_shell;
 mod skills_audit;
 mod skills_discovery;
 mod trello;
@@ -25,7 +26,7 @@ mod trello;
 /// cannot find the file specified. (os error 2)"` — actionable to nobody.
 /// We detect `ErrorKind::NotFound` and emit a localized hint instead. All
 /// other IO errors fall through unchanged so we don't lose signal.
-fn format_spawn_error(program: &str, err: &std::io::Error) -> String {
+pub(crate) fn format_spawn_error(program: &str, err: &std::io::Error) -> String {
     if err.kind() == std::io::ErrorKind::NotFound {
         format!(
             "{program} no encontrado en PATH. Si lo instalaste recién, reiniciá Claude Startup Kit para que reconozca el PATH actualizado."
@@ -140,7 +141,7 @@ fn resolve_cli_uncached(name: &str) -> String {
 ///
 /// The program name is routed through `resolve_cli` so well-known CLIs run
 /// from their canonical install path instead of trusting `PATH` order.
-fn silent_command(program: &str) -> Command {
+pub(crate) fn silent_command(program: &str) -> Command {
     let cmd = std::process::Command::new(resolve_cli(program));
     #[cfg(target_os = "windows")]
     let mut cmd = cmd;
@@ -165,7 +166,7 @@ fn claude_projects_dir() -> Option<PathBuf> {
     dirs_home().map(|h| h.join(".claude").join("projects"))
 }
 
-fn dirs_home() -> Option<PathBuf> {
+pub(crate) fn dirs_home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
@@ -2339,7 +2340,7 @@ async fn enrich_projects(
 // Reject inputs that look like CLI flags or shell escape paths. Prevents an
 // attacker who controls the renderer (e.g. via XSS in a dep) from passing
 // `--install-extension evil.ext` to code.cmd or `shell:::{CLSID}` to explorer.
-fn validate_open_path(path: &str) -> Result<PathBuf, String> {
+pub(crate) fn validate_open_path(path: &str) -> Result<PathBuf, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("empty path".to_string());
@@ -2952,7 +2953,7 @@ struct ClaudeCodeStatus {
 /// explicit probe because `silent_command("claude")` now routes through
 /// `resolve_cli`, which pins bare `claude` to the native install — that
 /// would make the native-vs-PATH version comparison always agree.
-fn find_exe_in_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn find_exe_in_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     let exe = format!("{name}.exe");
     std::env::split_paths(&path_var)
@@ -3099,7 +3100,7 @@ pub struct PiStackStatus {
 /// "program not found" there, the same reason `read_managed_tool_version`
 /// special-cases wrapper extensions). Parsed with `parse_pi_version_stdout`;
 /// `None` on any failure.
-fn probe_pi_version(path: &str) -> Option<String> {
+pub(crate) fn probe_pi_version(path: &str) -> Option<String> {
     let lower = path.to_lowercase();
     let out = if lower.ends_with(".cmd") || lower.ends_with(".bat") {
         silent_command("cmd").args(["/c", path, "--version"]).output()
@@ -3388,7 +3389,7 @@ fn pi_stack_status_blocking() -> PiStackStatus {
 /// (which can be off PATH when app-execution-aliases are disabled).
 /// `None` when neither is present — `open_in_pi` then falls back to a
 /// plain `cmd.exe` window.
-fn resolve_windows_terminal() -> Option<String> {
+pub(crate) fn resolve_windows_terminal() -> Option<String> {
     if let Some(found) = find_exe_in_path("wt") {
         return Some(found.to_string_lossy().into_owned());
     }
@@ -3753,6 +3754,17 @@ pub struct InstallStepResult {
 /// noise) — the UI only needs enough to show which step failed and why.
 const INSTALL_STEP_OUTPUT_TAIL_LINES: usize = 20;
 
+pub(crate) fn format_output_tail(out: &std::process::Output) -> String {
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let lines: Vec<&str> = combined.lines().collect();
+    let start = lines.len().saturating_sub(INSTALL_STEP_OUTPUT_TAIL_LINES);
+    lines[start..].join("\n").trim().to_string()
+}
+
 /// Spawn one resolved install step and capture its outcome. Not unit
 /// tested — it spawns a real process and can run for minutes (npm
 /// especially), which is exactly the boundary `build_install_pi_stack_steps`
@@ -3764,20 +3776,11 @@ fn run_install_step(step: &InstallStep) -> InstallStepResult {
         cmd.current_dir(dir);
     }
     match cmd.output() {
-        Ok(out) => {
-            let combined = format!(
-                "{}{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
-            let lines: Vec<&str> = combined.lines().collect();
-            let start = lines.len().saturating_sub(INSTALL_STEP_OUTPUT_TAIL_LINES);
-            InstallStepResult {
-                name: step.name.to_string(),
-                ok: out.status.success(),
-                output_tail: lines[start..].join("\n").trim().to_string(),
-            }
-        }
+        Ok(out) => InstallStepResult {
+            name: step.name.to_string(),
+            ok: out.status.success(),
+            output_tail: format_output_tail(&out),
+        },
         Err(e) => InstallStepResult {
             name: step.name.to_string(),
             ok: false,
@@ -3877,6 +3880,28 @@ async fn install_pi_stack(include_claude_code: bool) -> Result<Vec<InstallStepRe
     .map_err(|e| format!("task join: {e}"))?
 }
 
+/// Run the Pi stack update sequence synchronously, appending step outcomes to
+/// `results`. Shared by `update_pi_stack` and `local_shell::update_local_shell`.
+pub(crate) fn run_pi_stack_update_blocking(
+    results: &mut Vec<InstallStepResult>,
+) -> Result<(), String> {
+    let pi_path = resolve_managed_tool("pi")
+        .ok_or_else(|| "pi not found on this machine. Install the Pi stack first.".to_string())?;
+    let node_path = resolve_managed_tool("node")
+        .ok_or_else(|| "node not found on this machine. Install Node.js first.".to_string())?;
+    let home = dirs_home()
+        .ok_or_else(|| "could not resolve the user home directory".to_string())?;
+    let gentle_pi_root = gentle_pi_root_path(&home).to_string_lossy().into_owned();
+
+    if ensure_pi_claude_packages(&pi_path, &home, false, results) {
+        let steps = build_update_pi_stack_steps(&pi_path, &node_path, &gentle_pi_root);
+        run_install_steps(&steps, results);
+    }
+
+    invalidate_gentle_ai_resolution();
+    Ok(())
+}
+
 /// Update an installed Pi stack: add any Claude provider that is missing
 /// (an install from an older CSK has no bridge), update every Pi package,
 /// then rebuild gentle-pi's pinned binary. Same blocking/stop-on-failure
@@ -3885,21 +3910,8 @@ async fn install_pi_stack(include_claude_code: bool) -> Result<Vec<InstallStepRe
 #[tauri::command]
 async fn update_pi_stack() -> Result<Vec<InstallStepResult>, String> {
     tokio::task::spawn_blocking(move || -> Result<Vec<InstallStepResult>, String> {
-        let pi_path = resolve_managed_tool("pi")
-            .ok_or_else(|| "pi not found on this machine. Install the Pi stack first.".to_string())?;
-        let node_path = resolve_managed_tool("node")
-            .ok_or_else(|| "node not found on this machine. Install Node.js first.".to_string())?;
-        let home = dirs_home()
-            .ok_or_else(|| "could not resolve the user home directory".to_string())?;
-        let gentle_pi_root = gentle_pi_root_path(&home).to_string_lossy().into_owned();
-
         let mut results: Vec<InstallStepResult> = Vec::with_capacity(5);
-        if ensure_pi_claude_packages(&pi_path, &home, false, &mut results) {
-            let steps = build_update_pi_stack_steps(&pi_path, &node_path, &gentle_pi_root);
-            run_install_steps(&steps, &mut results);
-        }
-
-        invalidate_gentle_ai_resolution();
+        run_pi_stack_update_blocking(&mut results)?;
         Ok(results)
     })
     .await
@@ -5751,7 +5763,7 @@ fn read_gentle_ai_version() -> String {
 /// First semver-shaped triplet (M.m.p) in the input wins. Used to scrape
 /// `--version` / `version` output without depending on the layout being
 /// stable across upstream tools.
-fn extract_semver(text: &str) -> Option<String> {
+pub(crate) fn extract_semver(text: &str) -> Option<String> {
     for token in text.split(|c: char| !c.is_ascii_digit() && c != '.') {
         let parts: Vec<&str> = token.split('.').collect();
         if parts.len() == 3 && parts.iter().all(|p| p.parse::<u32>().is_ok()) {
@@ -5779,7 +5791,7 @@ const MANAGED_TOOL_EXTENSIONS: &[&str] = &["exe", "cmd", "bat", "ps1"];
 /// Windows — for example reporting `engram` as `[--]` or `gga` as `[--]`
 /// even when both are reachable from a fresh terminal. We use this resolver
 /// in `check_stack_update` to override the false negative locally.
-fn resolve_managed_tool(name: &str) -> Option<String> {
+pub(crate) fn resolve_managed_tool(name: &str) -> Option<String> {
     let try_dir = |dir: &Path| -> Option<PathBuf> {
         for ext in MANAGED_TOOL_EXTENSIONS {
             let candidate = dir.join(format!("{name}.{ext}"));
@@ -8654,6 +8666,10 @@ pub fn run() {
             open_in_pi,
             install_pi_stack,
             update_pi_stack,
+            local_shell::local_shell_status,
+            local_shell::repair_local_shell,
+            local_shell::update_local_shell,
+            local_shell::open_local_shell,
             open_path_in_explorer,
             write_text_file,
             read_text_file,
