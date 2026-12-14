@@ -42,7 +42,7 @@ Constants: base model `qwen4:35b-a3b`, shell model `qwen4-pi`, Pi model id `olla
 |----|-------|-------|--------|----------|
 | T1 | S2-S5, contract | delegated (agy, parallel unit, edit surface: `src-tauri/src/local_shell.rs` new + `src-tauri/src/lib.rs` registration only) | done | 69c3be0 + fix commit; 115 tests, clippy -D warnings clean |
 | T2 | S2, S3, S6 | delegated (agy, parallel unit, edit surface: `src/views/v3/PiView.tsx`, `src/views/v3/ProjectsView.tsx`, `src/lib/i18n.ts`, optional new `src/views/v3/LocalShellCard.tsx`) | done | 69c3be0 + fix commit; pnpm typecheck clean |
-| T3 | S1-S7 | inline seam check: cargo test + clippy + typecheck, manual smoke | partial | seam checks green; manual smoke in the running app pending (user) |
+| T3 | S1-S7 | inline seam check: cargo test + clippy + typecheck, manual smoke | done | seam checks green; smoke in `./dev.ps1` via WebView2 CDP (see L7) |
 
 ## Log
 
@@ -52,3 +52,4 @@ Constants: base model `qwen4:35b-a3b`, shell model `qwen4-pi`, Pi model id `olla
 - L4: route evidence: two independent units with disjoint edit surfaces launched together (writer trigger a); workers run on agy Gemini per the user's standing rule.
 - L5: Risk: item 5 (downloads and runs the Ollama installer). Independent verifier (agy Gemini, read-only): S1-S7 met, contract and update_pi_stack refactor OK; 1 blocker: the project path went unescaped on the `cmd /c start /D <dir>` command line (a folder named with `&` would run a command). Fixed in one correction batch: the path is never an argument any more (`current_dir` + `wt -d .`), which also removes wt's `;` split; plus the card no longer says "up to date" when Ollama is missing. RED (signature test) observed, then 115 tests + clippy + typecheck green. Recheck limited to the blocker: the path only reaches `current_dir`.
 - L6: next step: manual smoke in the app (`./dev.ps1`): Pi tab card status, Repair, the per-project button with and without Windows Terminal.
+- L7 (2026-12-14): smoke in the running dev app, driven through WebView2 remote debugging: the card shows all 7 rows correctly; Repair ran 4 steps OK with no confirmation (base model present) and left models.json semantically identical; the Update confirmation shows the expected text and Cancel starts nothing; the per-project button spawned `wt.exe -d . cmd /k ...\\pi.cmd --model ollama/qwen4-pi` and the tab opened as "π - chiptune-maker". `wt -d .` with WorkingDirectory `a&b;c` opened in exactly that folder (no injection).
