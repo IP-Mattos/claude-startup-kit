@@ -956,16 +956,24 @@ const STRINGS = {
   },
   "pi.local_row_shell_model_missing": { en: "Missing", es: "Falta" },
   "pi.local_row_pi_config_title": {
-    en: "Configured in Pi",
-    es: "Configurado en Pi",
+    en: "Configured in Gentle Shell",
+    es: "Configurado en Gentle Shell",
   },
   "pi.local_row_pi_config_present": {
-    en: "ollama/qwen4-pi configured in ~/.pi/agent/models.json",
-    es: "ollama/qwen4-pi configurado en ~/.pi/agent/models.json",
+    en: "ollama/qwen4-pi is in the models.json Gentle Shell uses",
+    es: "ollama/qwen4-pi está en el models.json que usa Gentle Shell",
   },
   "pi.local_row_pi_config_missing": {
-    en: "Not configured in ~/.pi/agent/models.json",
-    es: "No configurado en ~/.pi/agent/models.json",
+    en: "Not configured yet: run Repair",
+    es: "Todavía no está configurado: ejecute Reparar",
+  },
+  "pi.local_row_gentle_shell_title": {
+    en: "Gentle Shell",
+    es: "Gentle Shell",
+  },
+  "pi.local_row_gentle_shell_missing": {
+    en: "Not installed: use the official installer from github.com/Gentleman-Programming/gentle-shell",
+    es: "No instalado: use el instalador oficial de github.com/Gentleman-Programming/gentle-shell",
   },
   "pi.local_row_pi_version_title": { en: "Pi version", es: "Versión de Pi" },
   "pi.local_row_pi_version_meta": {

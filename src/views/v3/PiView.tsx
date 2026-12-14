@@ -73,6 +73,7 @@ interface LocalShellStatus {
   shell_model_present: boolean;
   pi_model_configured: boolean;
   pi_version: string | null;
+  gentle_shell_version: string | null;
 }
 
 function isNewerVersion(latest: string | null, current: string | null): boolean {
@@ -396,6 +397,18 @@ function LocalShellCard({
                   ? "pi.local_row_pi_config_present"
                   : "pi.local_row_pi_config_missing"
               )}
+              t={t}
+            />
+            <StatusRow
+              title={t("pi.local_row_gentle_shell_title")}
+              state={status.gentle_shell_version ? "ok" : "missing"}
+              meta={
+                status.gentle_shell_version
+                  ? t("pi.local_row_pi_version_meta", {
+                      version: status.gentle_shell_version,
+                    })
+                  : t("pi.local_row_gentle_shell_missing")
+              }
               t={t}
             />
             <StatusRow

@@ -39,6 +39,7 @@ pub struct LocalShellStatus {
     pub shell_model_present: bool,
     pub pi_model_configured: bool,
     pub pi_version: Option<String>,
+    pub gentle_shell_version: Option<String>,
 }
 
 /// Normalize a version tag like `"v0.40.22"` -> `"0.40.22"`.
@@ -98,6 +99,34 @@ pub(crate) fn qwen4_pi_modelfile() -> &'static str {
 
 fn pi_models_json_path(home: &Path) -> PathBuf {
     home.join(".pi").join("agent").join("models.json")
+}
+
+/// Launcher the official Gentle Shell installer puts in its bundle. Checked
+/// before PATH because a CSK that was already running when Gentle Shell was
+/// installed still holds the old PATH.
+pub(crate) fn gentle_shell_bundle_launcher(home: &Path) -> PathBuf {
+    home.join(".gentle-shell-bundle")
+        .join("bin")
+        .join("gentle-shell.cmd")
+}
+
+/// Gentle Shell's isolated Pi home keeps its own `models.json`.
+pub(crate) fn gentle_shell_models_json_path(home: &Path) -> PathBuf {
+    home.join(".gentle-shell").join("agent").join("models.json")
+}
+
+/// Resolve the `gentle-shell` launcher: the bundled install, then PATH.
+fn resolve_gentle_shell() -> Option<PathBuf> {
+    if let Some(home) = dirs_home() {
+        let bundled = gentle_shell_bundle_launcher(&home);
+        if bundled.is_file() {
+            return Some(bundled);
+        }
+    }
+    let path_var = std::env::var_os("PATH")?;
+    std::env::split_paths(&path_var)
+        .map(|dir| dir.join("gentle-shell.cmd"))
+        .find(|candidate| candidate.is_file())
 }
 
 /// Check whether `models.json` has an entry with `"id": "qwen4-pi"` inside
@@ -236,9 +265,10 @@ pub(crate) fn extract_ollama_release(body: &str) -> Result<(String, Option<Strin
     Ok((version, url))
 }
 
-/// Build the `(program, args)` pair to launch `pi --model ollama/qwen4-pi`,
-/// preferring Windows Terminal (`wt.exe -d . ...`) and falling back to a visible
-/// `cmd /k` (or `powershell -NoExit` for a `.ps1` shim) console window.
+/// Build the `(program, args)` pair to launch `gentle-shell -- --model
+/// ollama/qwen4-pi` (the launcher is the `gentle-shell.cmd` shim), preferring
+/// Windows Terminal (`wt.exe -d . cmd /k ...`) and falling back to a visible
+/// `cmd /k` console window.
 ///
 /// The project directory is deliberately NOT an argument: the caller starts the
 /// process with `current_dir(<project>)`, and wt.exe gets `-d .`. Putting the
@@ -246,66 +276,22 @@ pub(crate) fn extract_ollama_release(body: &str) -> Result<(String, Option<Strin
 /// wt.exe split on `;`, all of which are legal in NTFS folder names.
 pub(crate) fn build_open_local_shell_launch(
     wt_path: Option<&str>,
-    pi_path: &str,
+    launcher: &str,
 ) -> (String, Vec<String>) {
-    let lower = pi_path.to_lowercase();
-    let is_ps1 = lower.ends_with(".ps1");
-    let is_cmd = lower.ends_with(".cmd") || lower.ends_with(".bat");
-
+    let shell = [
+        "/k".to_string(),
+        launcher.to_string(),
+        "--".to_string(),
+        "--model".to_string(),
+        PI_LOCAL_MODEL_ID.to_string(),
+    ];
     match wt_path {
         Some(wt) => {
-            let mut args = vec!["-d".to_string(), ".".to_string()];
-            if is_ps1 {
-                args.extend([
-                    "powershell".to_string(),
-                    "-NoProfile".to_string(),
-                    "-ExecutionPolicy".to_string(),
-                    "Bypass".to_string(),
-                    "-NoExit".to_string(),
-                    "-File".to_string(),
-                    pi_path.to_string(),
-                    "--model".to_string(),
-                    PI_LOCAL_MODEL_ID.to_string(),
-                ]);
-            } else if is_cmd {
-                args.extend([
-                    "cmd".to_string(),
-                    "/k".to_string(),
-                    pi_path.to_string(),
-                    "--model".to_string(),
-                    PI_LOCAL_MODEL_ID.to_string(),
-                ]);
-            } else {
-                args.extend([
-                    pi_path.to_string(),
-                    "--model".to_string(),
-                    PI_LOCAL_MODEL_ID.to_string(),
-                ]);
-            }
+            let mut args = vec!["-d".to_string(), ".".to_string(), "cmd".to_string()];
+            args.extend(shell);
             (wt.to_string(), args)
         }
-        None if is_ps1 => (
-            "powershell".to_string(),
-            vec![
-                "-NoProfile".to_string(),
-                "-ExecutionPolicy".to_string(),
-                "Bypass".to_string(),
-                "-NoExit".to_string(),
-                "-File".to_string(),
-                pi_path.to_string(),
-                "--model".to_string(),
-                PI_LOCAL_MODEL_ID.to_string(),
-            ],
-        ),
-        None => (
-            "cmd".to_string(),
-            vec![
-                "/k".to_string(),
-                pi_path.to_string(),
-                "--model".to_string(),
-                PI_LOCAL_MODEL_ID.to_string(),
-            ],
-        ),
+        None => ("cmd".to_string(), shell.to_vec()),
     }
 }
 
@@ -519,16 +505,8 @@ fn run_ollama_create_blocking() -> InstallStepResult {
     result
 }
 
-fn merge_models_json_to_disk_blocking() -> InstallStepResult {
-    let step_name = "Configure qwen4-pi in models.json".to_string();
-    let Some(home) = dirs_home() else {
-        return InstallStepResult {
-            name: step_name,
-            ok: false,
-            output_tail: "could not resolve user home directory".to_string(),
-        };
-    };
-    let path = pi_models_json_path(&home);
+fn merge_models_json_to_disk_blocking(path: PathBuf) -> InstallStepResult {
+    let step_name = format!("Configure qwen4-pi in {}", path.display());
     if let Some(parent) = path.parent() {
         if let Err(e) = fs::create_dir_all(parent) {
             return InstallStepResult {
@@ -703,15 +681,28 @@ pub async fn local_shell_status() -> Result<LocalShellStatus, String> {
         let ollama_exe = resolve_ollama_exe();
         let ollama_installed = ollama_exe.is_some();
         let ollama_version = ollama_exe.as_deref().and_then(read_ollama_version_cli);
+        let gentle_shell = resolve_gentle_shell();
+        // The button launches Gentle Shell, so its isolated models.json is the
+        // one that has to know qwen4-pi; without Gentle Shell, plain pi's.
         let pi_model_configured = dirs_home()
-            .and_then(|h| fs::read_to_string(pi_models_json_path(&h)).ok())
+            .map(|h| match gentle_shell {
+                Some(_) => gentle_shell_models_json_path(&h),
+                None => pi_models_json_path(&h),
+            })
+            .and_then(|path| fs::read_to_string(path).ok())
             .is_some_and(|text| models_json_has_qwen4_pi(&text));
         let pi_version = resolve_managed_tool("pi").and_then(|p| probe_pi_version(&p));
+        // `gentle-shell --version` prints "gentle-shell X.Y.Z" first; the same
+        // semver scrape as pi's probe returns X.Y.Z.
+        let gentle_shell_version = gentle_shell
+            .as_deref()
+            .and_then(|p| probe_pi_version(&p.to_string_lossy()));
         (
             ollama_installed,
             ollama_version,
             pi_model_configured,
             pi_version,
+            gentle_shell_version,
         )
     });
 
@@ -728,7 +719,7 @@ pub async fn local_shell_status() -> Result<LocalShellStatus, String> {
     let (blocking_res, (ollama_running, api_version), (base_model_present, shell_model_present), ollama_latest) =
         tokio::join!(blocking_fut, version_fut, tags_fut, latest_fut);
 
-    let (ollama_installed, cli_version, pi_model_configured, pi_version) =
+    let (ollama_installed, cli_version, pi_model_configured, pi_version, gentle_shell_version) =
         blocking_res.map_err(|e| format!("task join: {e}"))?;
 
     Ok(LocalShellStatus {
@@ -740,6 +731,7 @@ pub async fn local_shell_status() -> Result<LocalShellStatus, String> {
         shell_model_present,
         pi_model_configured,
         pi_version,
+        gentle_shell_version,
     })
 }
 
@@ -803,11 +795,28 @@ pub async fn repair_local_shell() -> Result<Vec<InstallStepResult>, String> {
         return Ok(results);
     }
 
-    // (4) Merge qwen4-pi into ~/.pi/agent/models.json
-    let merge_res = tokio::task::spawn_blocking(merge_models_json_to_disk_blocking)
-        .await
-        .map_err(|e| format!("task join: {e}"))?;
-    results.push(merge_res);
+    // (4) Merge qwen4-pi into Gentle Shell's isolated models.json (what the
+    // button launches) and into ~/.pi/agent/models.json (plain pi).
+    let merge_res = tokio::task::spawn_blocking(|| {
+        let Some(home) = dirs_home() else {
+            return vec![InstallStepResult {
+                name: "Configure qwen4-pi in models.json".to_string(),
+                ok: false,
+                output_tail: "could not resolve user home directory".to_string(),
+            }];
+        };
+        let mut steps = Vec::new();
+        if resolve_gentle_shell().is_some() {
+            steps.push(merge_models_json_to_disk_blocking(
+                gentle_shell_models_json_path(&home),
+            ));
+        }
+        steps.push(merge_models_json_to_disk_blocking(pi_models_json_path(&home)));
+        steps
+    })
+    .await
+    .map_err(|e| format!("task join: {e}"))?;
+    results.extend(merge_res);
 
     Ok(results)
 }
@@ -964,11 +973,12 @@ pub async fn open_local_shell(path: String) -> Result<(), String> {
     ensure_ollama_running(&client).await?;
 
     tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let pi_path = resolve_managed_tool("pi").ok_or_else(|| {
-            "pi not found on this machine. Install gentle-pi first.".to_string()
+        let launcher = resolve_gentle_shell().ok_or_else(|| {
+            "Gentle Shell is not installed. Install it with the official installer from github.com/Gentleman-Programming/gentle-shell/releases, then try again.".to_string()
         })?;
+        let launcher = launcher.to_string_lossy().into_owned();
         let wt_path = resolve_windows_terminal();
-        let (program, args) = build_open_local_shell_launch(wt_path.as_deref(), &pi_path);
+        let (program, args) = build_open_local_shell_launch(wt_path.as_deref(), &launcher);
 
         // Deliberately do NOT use silent_command / CREATE_NO_WINDOW so the terminal
         // window is visible for interactive input. CSK is a GUI process, so a
@@ -1135,72 +1145,38 @@ mod tests {
 
     #[test]
     fn launch_args_wt_and_cmd_fallback() {
+        // The button opens Gentle Shell, not bare pi: `gentle-shell -- <pi args>`.
         // The project directory never travels on the command line (a path with
         // `&`, `%` or `;` would be reinterpreted by cmd.exe or wt.exe): the
         // process is started with `current_dir` and wt.exe gets `-d .`.
-        let (prog, args) = build_open_local_shell_launch(
-            Some(r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.exe"),
-            r"C:\Users\me\bin\pi.exe",
-        );
-        assert_eq!(
-            prog,
-            r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.exe"
-        );
+        let gs = r"C:\Users\me\.gentle-shell-bundle\bin\gentle-shell.cmd";
+        let (prog, args) = build_open_local_shell_launch(Some("wt.exe"), gs);
+        assert_eq!(prog, "wt.exe");
         assert_eq!(
             args,
-            vec!["-d", ".", r"C:\Users\me\bin\pi.exe", "--model", "ollama/qwen4-pi"]
-        );
-
-        let (prog_cmd_wt, args_cmd_wt) = build_open_local_shell_launch(
-            Some("wt.exe"),
-            r"C:\Users\me\AppData\Roaming\npm\pi.cmd",
-        );
-        assert_eq!(prog_cmd_wt, "wt.exe");
-        assert_eq!(
-            args_cmd_wt,
-            vec![
-                "-d",
-                ".",
-                "cmd",
-                "/k",
-                r"C:\Users\me\AppData\Roaming\npm\pi.cmd",
-                "--model",
-                "ollama/qwen4-pi",
-            ]
+            vec!["-d", ".", "cmd", "/k", gs, "--", "--model", "ollama/qwen4-pi"]
         );
 
         // Without Windows Terminal: no `cmd /c start` re-parse, the visible
-        // console runs pi directly.
-        let (prog_fallback, args_fallback) = build_open_local_shell_launch(
-            None,
-            r"C:\Users\me\AppData\Roaming\npm\pi.cmd",
-        );
+        // console runs Gentle Shell directly.
+        let (prog_fallback, args_fallback) = build_open_local_shell_launch(None, gs);
         assert_eq!(prog_fallback, "cmd");
         assert_eq!(
             args_fallback,
-            vec![
-                "/k",
-                r"C:\Users\me\AppData\Roaming\npm\pi.cmd",
-                "--model",
-                "ollama/qwen4-pi",
-            ]
+            vec!["/k", gs, "--", "--model", "ollama/qwen4-pi"]
         );
+    }
 
-        let (prog_ps1, args_ps1) =
-            build_open_local_shell_launch(None, r"C:\Users\me\bin\pi.ps1");
-        assert_eq!(prog_ps1, "powershell");
+    #[test]
+    fn gentle_shell_paths_follow_the_bundled_install() {
+        let home = Path::new(r"C:\Users\me");
         assert_eq!(
-            args_ps1,
-            vec![
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-NoExit",
-                "-File",
-                r"C:\Users\me\bin\pi.ps1",
-                "--model",
-                "ollama/qwen4-pi",
-            ]
+            gentle_shell_bundle_launcher(home),
+            home.join(".gentle-shell-bundle").join("bin").join("gentle-shell.cmd")
+        );
+        assert_eq!(
+            gentle_shell_models_json_path(home),
+            home.join(".gentle-shell").join("agent").join("models.json")
         );
     }
 
