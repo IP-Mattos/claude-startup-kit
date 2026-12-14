@@ -236,13 +236,17 @@ pub(crate) fn extract_ollama_release(body: &str) -> Result<(String, Option<Strin
     Ok((version, url))
 }
 
-/// Build the `(program, args)` pair to launch `pi --model ollama/qwen4-pi` in `dir`,
-/// preferring Windows Terminal (`wt.exe -d <dir> ...`) and falling back to a visible
-/// `cmd /c start "" /D <dir> cmd /k ...` window.
+/// Build the `(program, args)` pair to launch `pi --model ollama/qwen4-pi`,
+/// preferring Windows Terminal (`wt.exe -d . ...`) and falling back to a visible
+/// `cmd /k` (or `powershell -NoExit` for a `.ps1` shim) console window.
+///
+/// The project directory is deliberately NOT an argument: the caller starts the
+/// process with `current_dir(<project>)`, and wt.exe gets `-d .`. Putting the
+/// path on the command line would let cmd.exe re-parse `&`, `|`, `%VAR%` and
+/// wt.exe split on `;`, all of which are legal in NTFS folder names.
 pub(crate) fn build_open_local_shell_launch(
     wt_path: Option<&str>,
     pi_path: &str,
-    dir: &str,
 ) -> (String, Vec<String>) {
     let lower = pi_path.to_lowercase();
     let is_ps1 = lower.ends_with(".ps1");
@@ -250,7 +254,7 @@ pub(crate) fn build_open_local_shell_launch(
 
     match wt_path {
         Some(wt) => {
-            let mut args = vec!["-d".to_string(), dir.to_string()];
+            let mut args = vec!["-d".to_string(), ".".to_string()];
             if is_ps1 {
                 args.extend([
                     "powershell".to_string(),
@@ -280,37 +284,28 @@ pub(crate) fn build_open_local_shell_launch(
             }
             (wt.to_string(), args)
         }
-        None => {
-            let mut args = vec![
-                "/c".to_string(),
-                "start".to_string(),
-                String::new(),
-                "/D".to_string(),
-                dir.to_string(),
-            ];
-            if is_ps1 {
-                args.extend([
-                    "powershell".to_string(),
-                    "-NoProfile".to_string(),
-                    "-ExecutionPolicy".to_string(),
-                    "Bypass".to_string(),
-                    "-NoExit".to_string(),
-                    "-File".to_string(),
-                    pi_path.to_string(),
-                    "--model".to_string(),
-                    PI_LOCAL_MODEL_ID.to_string(),
-                ]);
-            } else {
-                args.extend([
-                    "cmd".to_string(),
-                    "/k".to_string(),
-                    pi_path.to_string(),
-                    "--model".to_string(),
-                    PI_LOCAL_MODEL_ID.to_string(),
-                ]);
-            }
-            ("cmd".to_string(), args)
-        }
+        None if is_ps1 => (
+            "powershell".to_string(),
+            vec![
+                "-NoProfile".to_string(),
+                "-ExecutionPolicy".to_string(),
+                "Bypass".to_string(),
+                "-NoExit".to_string(),
+                "-File".to_string(),
+                pi_path.to_string(),
+                "--model".to_string(),
+                PI_LOCAL_MODEL_ID.to_string(),
+            ],
+        ),
+        None => (
+            "cmd".to_string(),
+            vec![
+                "/k".to_string(),
+                pi_path.to_string(),
+                "--model".to_string(),
+                PI_LOCAL_MODEL_ID.to_string(),
+            ],
+        ),
     }
 }
 
@@ -972,17 +967,15 @@ pub async fn open_local_shell(path: String) -> Result<(), String> {
         let pi_path = resolve_managed_tool("pi").ok_or_else(|| {
             "pi not found on this machine. Install gentle-pi first.".to_string()
         })?;
-        let dir = canonical.to_string_lossy().into_owned();
         let wt_path = resolve_windows_terminal();
-        let (program, args) = build_open_local_shell_launch(wt_path.as_deref(), &pi_path, &dir);
+        let (program, args) = build_open_local_shell_launch(wt_path.as_deref(), &pi_path);
 
         // Deliberately do NOT use silent_command / CREATE_NO_WINDOW so the terminal
-        // window is visible for interactive input.
+        // window is visible for interactive input. CSK is a GUI process, so a
+        // console child (cmd/powershell) gets its own new console window. The
+        // project folder is passed only as the working directory, never as text.
         let mut cmd = std::process::Command::new(&program);
-        cmd.args(&args);
-        if wt_path.is_none() {
-            cmd.current_dir(&canonical);
-        }
+        cmd.args(&args).current_dir(&canonical);
         cmd.spawn().map_err(|e| format_spawn_error(&program, &e))?;
         Ok(())
     })
@@ -1142,10 +1135,12 @@ mod tests {
 
     #[test]
     fn launch_args_wt_and_cmd_fallback() {
+        // The project directory never travels on the command line (a path with
+        // `&`, `%` or `;` would be reinterpreted by cmd.exe or wt.exe): the
+        // process is started with `current_dir` and wt.exe gets `-d .`.
         let (prog, args) = build_open_local_shell_launch(
             Some(r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.exe"),
             r"C:\Users\me\bin\pi.exe",
-            r"C:\code\proj",
         );
         assert_eq!(
             prog,
@@ -1153,26 +1148,19 @@ mod tests {
         );
         assert_eq!(
             args,
-            vec![
-                "-d",
-                r"C:\code\proj",
-                r"C:\Users\me\bin\pi.exe",
-                "--model",
-                "ollama/qwen4-pi",
-            ]
+            vec!["-d", ".", r"C:\Users\me\bin\pi.exe", "--model", "ollama/qwen4-pi"]
         );
 
         let (prog_cmd_wt, args_cmd_wt) = build_open_local_shell_launch(
             Some("wt.exe"),
             r"C:\Users\me\AppData\Roaming\npm\pi.cmd",
-            r"C:\code\proj",
         );
         assert_eq!(prog_cmd_wt, "wt.exe");
         assert_eq!(
             args_cmd_wt,
             vec![
                 "-d",
-                r"C:\code\proj",
+                ".",
                 "cmd",
                 "/k",
                 r"C:\Users\me\AppData\Roaming\npm\pi.cmd",
@@ -1181,23 +1169,35 @@ mod tests {
             ]
         );
 
+        // Without Windows Terminal: no `cmd /c start` re-parse, the visible
+        // console runs pi directly.
         let (prog_fallback, args_fallback) = build_open_local_shell_launch(
             None,
             r"C:\Users\me\AppData\Roaming\npm\pi.cmd",
-            r"C:\code\proj",
         );
         assert_eq!(prog_fallback, "cmd");
         assert_eq!(
             args_fallback,
             vec![
-                "/c",
-                "start",
-                "",
-                "/D",
-                r"C:\code\proj",
-                "cmd",
                 "/k",
                 r"C:\Users\me\AppData\Roaming\npm\pi.cmd",
+                "--model",
+                "ollama/qwen4-pi",
+            ]
+        );
+
+        let (prog_ps1, args_ps1) =
+            build_open_local_shell_launch(None, r"C:\Users\me\bin\pi.ps1");
+        assert_eq!(prog_ps1, "powershell");
+        assert_eq!(
+            args_ps1,
+            vec![
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-NoExit",
+                "-File",
+                r"C:\Users\me\bin\pi.ps1",
                 "--model",
                 "ollama/qwen4-pi",
             ]

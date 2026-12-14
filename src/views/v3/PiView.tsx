@@ -302,8 +302,12 @@ function LocalShellCard({
     setConfirmAction("update");
   };
 
+  // With Ollama missing there is no installed version to compare against, so
+  // a known latest release is something to install, never "up to date".
   const hasUpdate = status
-    ? isNewerVersion(status.ollama_latest, status.ollama_version)
+    ? Boolean(status.ollama_latest) &&
+      (!status.ollama_version ||
+        isNewerVersion(status.ollama_latest, status.ollama_version))
     : false;
   const busy = running !== null;
 
