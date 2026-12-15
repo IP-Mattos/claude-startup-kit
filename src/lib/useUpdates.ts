@@ -17,6 +17,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { IS_TAURI } from "./env";
 
 const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h
@@ -250,7 +251,10 @@ export function useUpdates(): UpdatesState {
     let checkApp = force || now - readNumber(LS_LAST_APP) > COOLDOWN_MS;
     if (!checkApp) {
       const cached = readStatus(LS_STATUS_APP);
-      if (cached) {
+      // A cached result taken on another app version is stale: after an
+      // update it would still say "vX is available (you're on the old one)".
+      const running = await getVersion().catch(() => null);
+      if (cached && (running === null || cached.current === running)) {
         setApp(applyDismissal(cached, dismissApp));
       } else {
         checkApp = true;
