@@ -152,6 +152,38 @@ fn redirection_guard_enforced() -> bool {
     false
 }
 
+/// Relaunch only when the policy is enforced and the previous relaunch (if any)
+/// was over a minute ago, so a policy that survives the relaunch cannot loop.
+pub(crate) fn should_relaunch_for_redirection_guard(
+    enforced: bool,
+    secs_since_last_relaunch: Option<u64>,
+) -> bool {
+    enforced && secs_since_last_relaunch.is_none_or(|s| s >= 60)
+}
+
+/// Called first thing at startup. When this process runs under Windows
+/// RedirectionGuard (the auto-updater restarts the app that way), every shell
+/// it opens inherits it and Gentle Shell cannot start. Explorer launches apps
+/// without the policy, so hand our own exe to Explorer and exit.
+pub fn relaunch_without_redirection_guard_if_needed() {
+    let marker = std::env::temp_dir().join("csk-redirection-guard-relaunch");
+    let since_last = fs::metadata(&marker)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|d| d.as_secs());
+    if !should_relaunch_for_redirection_guard(redirection_guard_enforced(), since_last) {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let _ = fs::write(&marker, b"relaunch");
+    if silent_command("explorer.exe").arg(&exe).spawn().is_ok() {
+        std::process::exit(0);
+    }
+}
+
 /// Resolve the `gentle-shell` launcher: the bundled install, then PATH.
 fn resolve_gentle_shell() -> Option<PathBuf> {
     if let Some(home) = dirs_home() {
@@ -1021,7 +1053,7 @@ pub async fn open_local_shell(path: String) -> Result<(), String> {
 
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         if redirection_guard_enforced() {
-            return Err("Windows turned on a protection (RedirectionGuard) for Claude Startup Kit after the update, so Gentle Shell cannot start from it. Quit Claude Startup Kit from the tray icon and open it again; this only happens after an automatic update.".to_string());
+            return Err("Windows turned on a protection (RedirectionGuard) for Claude Startup Kit and the automatic restart did not clear it, so Gentle Shell cannot start from it. Quit Claude Startup Kit from the tray icon and open it again.".to_string());
         }
         let launcher = resolve_gentle_shell().ok_or_else(|| {
             "Gentle Shell is not installed. Install it with the official installer from github.com/Gentleman-Programming/gentle-shell/releases, then try again.".to_string()
@@ -1264,6 +1296,15 @@ mod tests {
             args_fallback,
             vec!["/k", gs, "--", "--model", "ollama/qwen4-pi"]
         );
+    }
+
+    #[test]
+    fn relaunch_only_when_enforced_and_not_looping() {
+        assert!(!should_relaunch_for_redirection_guard(false, None));
+        assert!(should_relaunch_for_redirection_guard(true, None));
+        assert!(should_relaunch_for_redirection_guard(true, Some(600)));
+        // A relaunch less than a minute ago did not clear the policy: stop.
+        assert!(!should_relaunch_for_redirection_guard(true, Some(5)));
     }
 
     #[test]

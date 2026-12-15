@@ -8634,6 +8634,7 @@ async fn token_usage(window_days: Option<u32>) -> Result<TokenStats, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    local_shell::relaunch_without_redirection_guard_if_needed();
     augment_path_with_user_bin_dirs();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
