@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Bot,
   Cpu,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   Info,
   Search,
@@ -63,6 +65,48 @@ export function ProjectsView({
   const [diskScanRunning, setDiskScanRunning] = useState(false);
   const [diskScanError, setDiskScanError] = useState<string | null>(null);
   const [diskScanRan, setDiskScanRan] = useState(false);
+
+  // New project: pick the parent folder, type a name, then CSK creates the
+  // folder and opens Gentle Shell in it.
+  const [newParent, setNewParent] = useState<string | null>(null);
+  const [newName, setNewName] = useState("");
+  const [newError, setNewError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+
+  const startNewProject = async () => {
+    if (!IS_TAURI) return;
+    try {
+      const picked = await openDialog({
+        directory: true,
+        multiple: false,
+        title: t("projects.new_pick_parent"),
+      });
+      if (typeof picked !== "string") return;
+      setNewParent(picked);
+      setNewName("");
+      setNewError(null);
+    } catch (e) {
+      setError(friendlyErrorEn(e));
+    }
+  };
+
+  const createNewProject = async () => {
+    if (!newParent || creating) return;
+    setCreating(true);
+    setNewError(null);
+    try {
+      const path = await invoke<string>("create_project_folder", {
+        parent: newParent,
+        name: newName,
+      });
+      await invoke("open_local_shell", { path });
+      setNewParent(null);
+    } catch (e) {
+      setNewError(friendlyErrorEn(e));
+    } finally {
+      setCreating(false);
+    }
+  };
 
   const debouncedQuery = useDebouncedValue(query);
   const filtered = useMemo(() => {
@@ -154,6 +198,66 @@ export function ProjectsView({
 
   return (
     <div className="v3-view">
+      {newParent && (
+        <div
+          className="v3-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="v3-new-project-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creating) setNewParent(null);
+          }}
+        >
+          <form
+            className="v3-modal"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createNewProject();
+            }}
+          >
+            <h2 id="v3-new-project-title" className="v3-modal-title">
+              {t("projects.new")}
+            </h2>
+            <p className="v3-modal-message">
+              {t("projects.new_in", { path: newParent })}
+            </p>
+            <input
+              className="v3-input"
+              autoFocus
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && !creating) setNewParent(null);
+              }}
+              placeholder={t("projects.new_name_placeholder")}
+              aria-label={t("projects.new_name_placeholder")}
+              disabled={creating}
+            />
+            {newError && (
+              <div className="v3-error" role="alert">
+                {newError}
+              </div>
+            )}
+            <div className="v3-modal-actions">
+              <button
+                type="button"
+                className="v3-modal-cancel"
+                onClick={() => setNewParent(null)}
+                disabled={creating}
+              >
+                {t("projects.new_cancel")}
+              </button>
+              <button
+                type="submit"
+                className="v3-modal-confirm"
+                disabled={creating || !newName.trim()}
+              >
+                {creating ? t("projects.new_creating") : t("projects.new_create")}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
       <header className="v3-view-head">
         <div>
           <h1 className="v3-greeting">{t("projects.title")}</h1>
@@ -173,6 +277,14 @@ export function ProjectsView({
           </p>
         </div>
         <div className="v3-view-tools">
+          <button
+            type="button"
+            className="v3-btn-primary"
+            onClick={startNewProject}
+            title={t("projects.new")}
+          >
+            <FolderPlus size={14} aria-hidden="true" /> {t("projects.new")}
+          </button>
           <select
             className="v3-select"
             value={windowDays}

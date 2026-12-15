@@ -993,6 +993,55 @@ pub async fn open_local_shell(path: String) -> Result<(), String> {
     .map_err(|e| format!("task join: {e}"))?
 }
 
+/// Validate a new project folder name: one path segment, legal on Windows.
+/// Returns the trimmed name.
+pub(crate) fn validate_project_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("Write a name for the project.".to_string());
+    }
+    if name == "." || name == ".." || name.starts_with('-') {
+        return Err(format!("\"{name}\" is not a valid folder name."));
+    }
+    if name.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()) {
+        return Err(format!("\"{name}\" has characters Windows does not allow in folder names."));
+    }
+    if name.ends_with('.') || name.chars().count() > 120 {
+        return Err(format!("\"{name}\" is not a valid folder name."));
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        return Err(format!("\"{name}\" is a reserved name on Windows."));
+    }
+    Ok(name.to_string())
+}
+
+/// Create `<parent>/<name>` for a new project and return its canonical path.
+/// Refuses an existing folder so a typo never lands inside another project.
+#[tauri::command]
+pub async fn create_project_folder(parent: String, name: String) -> Result<String, String> {
+    let parent = validate_open_path(&parent)?;
+    let name = validate_project_name(&name)?;
+    tokio::task::spawn_blocking(move || -> Result<String, String> {
+        if !parent.is_dir() {
+            return Err(format!("{} is not a folder.", parent.display()));
+        }
+        let dir = parent.join(&name);
+        if dir.exists() {
+            return Err(format!("{} already exists.", dir.display()));
+        }
+        fs::create_dir(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let canonical = validate_open_path(&dir.to_string_lossy())?;
+        Ok(canonical.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| format!("task join: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1165,6 +1214,16 @@ mod tests {
             args_fallback,
             vec!["/k", gs, "--", "--model", "ollama/qwen4-pi"]
         );
+    }
+
+    #[test]
+    fn project_name_validation() {
+        assert_eq!(validate_project_name("  mi-app  ").unwrap(), "mi-app");
+        assert_eq!(validate_project_name("Mi App 2").unwrap(), "Mi App 2");
+        for bad in ["", "   ", ".", "..", "a/b", r"a\b", "a:b", "a*b", "a?b", "a|b",
+                    "a<b", "a>b", "a\"b", "con", "NUL", "com1", "LPT9.txt", "app.", "-rf"] {
+            assert!(validate_project_name(bad).is_err(), "accepted {bad:?}");
+        }
     }
 
     #[test]

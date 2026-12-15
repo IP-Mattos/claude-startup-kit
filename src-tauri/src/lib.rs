@@ -5962,22 +5962,38 @@ fn invalidate_workspace_summary_cache() {
 //     Sessions:     20
 //     Observations: 421
 // We grep for those two labels and pull the first integer that follows.
+/// Workspace-wide Engram totals. `engram stats` is scoped to the project
+/// detected from the working directory (an installed CSK runs from its own
+/// folder, which is no project, so it reported 0), so sum every project in
+/// `engram projects list` instead.
 fn read_engram_stats() -> (Option<u32>, Option<u32>) {
-    let out = match silent_command("engram").arg("stats").output() {
+    let out = match silent_command("engram").args(["projects", "list"]).output() {
         Ok(o) if o.status.success() => o,
         _ => return (None, None),
     };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let extract = |label: &str| -> Option<u32> {
-        text.lines()
-            .find(|l| l.trim_start().starts_with(label))
-            .and_then(|line| {
-                line.split_whitespace()
-                    .filter_map(|tok| tok.parse::<u32>().ok())
-                    .next()
-            })
-    };
-    (extract("Sessions:"), extract("Observations:"))
+    parse_engram_projects_totals(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Sum `<n> obs` and `<n> sessions` across the project rows of
+/// `engram projects list` (`  name   1023 obs   140 sessions   0 prompts`).
+fn parse_engram_projects_totals(text: &str) -> (Option<u32>, Option<u32>) {
+    let mut sessions: Option<u32> = None;
+    let mut observations: Option<u32> = None;
+    for line in text.lines() {
+        let toks: Vec<&str> = line.split_whitespace().collect();
+        let count_before = |label: &str| -> Option<u32> {
+            toks.windows(2)
+                .find(|w| w[1] == label)
+                .and_then(|w| w[0].parse::<u32>().ok())
+        };
+        if let Some(n) = count_before("obs") {
+            observations = Some(observations.unwrap_or(0) + n);
+            if let Some(s) = count_before("sessions").or_else(|| count_before("session")) {
+                sessions = Some(sessions.unwrap_or(0) + s);
+            }
+        }
+    }
+    (sessions, observations)
 }
 
 #[tauri::command]
@@ -8670,6 +8686,7 @@ pub fn run() {
             local_shell::repair_local_shell,
             local_shell::update_local_shell,
             local_shell::open_local_shell,
+            local_shell::create_project_folder,
             open_path_in_explorer,
             write_text_file,
             read_text_file,
@@ -8769,6 +8786,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::parse_engram_projects_totals;
+
+    #[test]
+    fn engram_totals_sum_every_project() {
+        let text = "Update available: 3.7.0 -> 3.7.2\nProjects (3):\n  polytry   1023 obs   140 sessions     0 prompts\n  demontwo   310 obs   795 sessions   304 prompts\n  solo         1 obs     1 session      1 prompt\n";
+        assert_eq!(parse_engram_projects_totals(text), (Some(936), Some(1334)));
+        assert_eq!(parse_engram_projects_totals("Projects (0):\n"), (None, None));
+    }
+
     use super::*;
 
     /// Fresh, unique temp dir per test so parallel test threads never
