@@ -920,8 +920,8 @@ const STRINGS = {
   },
   "pi.local_title": { en: "Local shell", es: "Shell local" },
   "pi.local_desc": {
-    en: "Runs gentle-shell locally on Ollama with qwen4-pi (64K context) and Pi.",
-    es: "Ejecuta gentle-shell localmente sobre Ollama con qwen4-pi (contexto de 64K) y Pi.",
+    en: "Runs gentle-shell locally on Ollama with qwen4-pi (128K context) and Pi.",
+    es: "Ejecuta gentle-shell localmente sobre Ollama con qwen4-pi (contexto de 128K) y Pi.",
   },
   "pi.local_unavailable": {
     en: "Local shell status is not available in this environment.",
@@ -969,8 +969,8 @@ const STRINGS = {
     es: "Modelo shell (qwen4-pi)",
   },
   "pi.local_row_shell_model_present": {
-    en: "Present in Ollama (64K context)",
-    es: "Presente en Ollama (contexto de 64K)",
+    en: "Present in Ollama (128K context)",
+    es: "Presente en Ollama (contexto de 128K)",
   },
   "pi.local_row_shell_model_missing": { en: "Missing", es: "Falta" },
   "pi.local_row_pi_config_title": {

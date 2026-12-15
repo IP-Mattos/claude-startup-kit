@@ -94,7 +94,7 @@ pub(crate) fn ollama_version_is_newer(latest: &str, current: &str) -> bool {
 
 /// Return the Modelfile contents used to create `qwen4-pi`.
 pub(crate) fn qwen4_pi_modelfile() -> &'static str {
-    "FROM qwen4:35b-a3b\nPARAMETER num_ctx 65536\nPARAMETER draft_num_predict 0\n"
+    "FROM qwen4:35b-a3b\nPARAMETER num_ctx 131072\nPARAMETER draft_num_predict 0\n"
 }
 
 fn pi_models_json_path(home: &Path) -> PathBuf {
@@ -217,9 +217,9 @@ pub(crate) fn models_json_has_qwen4_pi(json_text: &str) -> bool {
 fn qwen4_pi_model_entry() -> Value {
     json!({
         "id": SHELL_MODEL,
-        "name": "Qwen4 35B-A3B 64K (local)",
+        "name": "Qwen4 35B-A3B 128K (local)",
         "reasoning": true,
-        "contextWindow": 65536,
+        "contextWindow": 131072,
         "maxTokens": 8192,
         "cost": {
             "input": 0,
@@ -1158,7 +1158,7 @@ mod tests {
             lines,
             vec![
                 "FROM qwen4:35b-a3b",
-                "PARAMETER num_ctx 65536",
+                "PARAMETER num_ctx 131072",
                 "PARAMETER draft_num_predict 0",
             ]
         );
@@ -1182,10 +1182,10 @@ mod tests {
         assert_eq!(models[0]["id"].as_str(), Some("qwen4-pi"));
         assert_eq!(
             models[0]["name"].as_str(),
-            Some("Qwen4 35B-A3B 64K (local)")
+            Some("Qwen4 35B-A3B 128K (local)")
         );
         assert_eq!(models[0]["reasoning"].as_bool(), Some(true));
-        assert_eq!(models[0]["contextWindow"].as_u64(), Some(65536));
+        assert_eq!(models[0]["contextWindow"].as_u64(), Some(131072));
         assert_eq!(models[0]["maxTokens"].as_u64(), Some(8192));
         assert_eq!(models[0]["cost"]["input"].as_u64(), Some(0));
         assert_eq!(models[0]["cost"]["output"].as_u64(), Some(0));
@@ -1250,8 +1250,8 @@ mod tests {
         assert_eq!(models.len(), 3);
         assert_eq!(models[0]["id"], "llama3:8b");
         assert_eq!(models[1]["id"], "qwen4-pi");
-        assert_eq!(models[1]["contextWindow"], 65536);
-        assert_eq!(models[1]["name"], "Qwen4 35B-A3B 64K (local)");
+        assert_eq!(models[1]["contextWindow"], 131072);
+        assert_eq!(models[1]["name"], "Qwen4 35B-A3B 128K (local)");
         assert_eq!(models[2]["id"], "mistral");
     }
 
