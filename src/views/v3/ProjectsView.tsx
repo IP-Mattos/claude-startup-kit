@@ -90,6 +90,22 @@ export function ProjectsView({
     }
   };
 
+  // Open an existing folder in Gentle Shell, even one this list does not show.
+  const openExistingProject = async () => {
+    if (!IS_TAURI) return;
+    try {
+      const picked = await openDialog({
+        directory: true,
+        multiple: false,
+        title: t("projects.open_existing_pick"),
+      });
+      if (typeof picked !== "string") return;
+      await invoke("open_local_shell", { path: picked });
+    } catch (e) {
+      setError(friendlyErrorEn(e));
+    }
+  };
+
   const createNewProject = async () => {
     if (!newParent || creating) return;
     setCreating(true);
@@ -284,6 +300,14 @@ export function ProjectsView({
             title={t("projects.new")}
           >
             <FolderPlus size={14} aria-hidden="true" /> {t("projects.new")}
+          </button>
+          <button
+            type="button"
+            className="v3-btn-ghost"
+            onClick={openExistingProject}
+            title={t("projects.open_existing")}
+          >
+            <Cpu size={14} aria-hidden="true" /> {t("projects.open_existing")}
           </button>
           <select
             className="v3-select"

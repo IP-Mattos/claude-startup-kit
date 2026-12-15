@@ -491,6 +491,11 @@ const STRINGS = {
   "projects.open_in_explorer": { en: "Open in Explorer", es: "Abrir en Explorer" },
   "projects.open_in_tui": { en: "Open in TUI", es: "Abrir en TUI" },
   "projects.new": { en: "New project", es: "Nuevo proyecto" },
+  "projects.open_existing": { en: "Open project", es: "Abrir proyecto" },
+  "projects.open_existing_pick": {
+    en: "Which project do you want to open in Gentle Shell?",
+    es: "¿Qué proyecto quiere abrir en Gentle Shell?",
+  },
   "projects.new_pick_parent": {
     en: "Where do you want to create the project?",
     es: "¿Dónde quiere crear el proyecto?",
