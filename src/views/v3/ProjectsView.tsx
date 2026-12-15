@@ -417,6 +417,14 @@ export function ProjectsView({
                   >
                     <FolderOpen size={13} strokeWidth={2} />
                   </button>
+                  <button
+                    className="v3-btn-ghost v3-btn-sm v3-btn-icon"
+                    onClick={() => openLocalShell(r.path)}
+                    title={t("projects.open_local_shell")}
+                    aria-label={t("projects.open_local_shell")}
+                  >
+                    <Cpu size={13} strokeWidth={2} />
+                  </button>
                 </div>
               </div>
             </article>
