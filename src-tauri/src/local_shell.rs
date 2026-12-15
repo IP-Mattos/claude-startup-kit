@@ -115,6 +115,43 @@ pub(crate) fn gentle_shell_models_json_path(home: &Path) -> PathBuf {
     home.join(".gentle-shell").join("agent").join("models.json")
 }
 
+/// Whether Windows RedirectionGuard (ProcessRedirectionTrustPolicy) is
+/// enforced on this CSK process. Children inherit it, and Gentle Shell's bundle
+/// is built from pnpm junctions that an enforced process refuses to follow
+/// (Security-Mitigations event 32, "blocked from following an untrusted
+/// redirection"). Seen after the auto-updater restarts the app.
+#[cfg(windows)]
+fn redirection_guard_enforced() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn GetProcessMitigationPolicy(
+            process: isize,
+            policy: i32,
+            buffer: *mut u32,
+            length: usize,
+        ) -> i32;
+    }
+    const PROCESS_REDIRECTION_TRUST_POLICY: i32 = 16;
+    let mut flags: u32 = 0;
+    // SAFETY: GetCurrentProcess returns a pseudo-handle that needs no closing;
+    // the buffer is a valid, writable u32 of the size passed.
+    let ok = unsafe {
+        GetProcessMitigationPolicy(
+            GetCurrentProcess(),
+            PROCESS_REDIRECTION_TRUST_POLICY,
+            &mut flags,
+            std::mem::size_of::<u32>(),
+        )
+    };
+    ok != 0 && flags & 1 != 0
+}
+
+#[cfg(not(windows))]
+fn redirection_guard_enforced() -> bool {
+    false
+}
+
 /// Resolve the `gentle-shell` launcher: the bundled install, then PATH.
 fn resolve_gentle_shell() -> Option<PathBuf> {
     if let Some(home) = dirs_home() {
@@ -287,7 +324,17 @@ pub(crate) fn build_open_local_shell_launch(
     ];
     match wt_path {
         Some(wt) => {
-            let mut args = vec!["-d".to_string(), ".".to_string(), "cmd".to_string()];
+            // `-w new`: never add a tab to an already open Terminal window. A
+            // window opened earlier by a process under Windows RedirectionGuard
+            // passes that policy to every new tab, which then cannot follow the
+            // pnpm junctions inside Gentle Shell's bundle.
+            let mut args = vec![
+                "-w".to_string(),
+                "new".to_string(),
+                "-d".to_string(),
+                ".".to_string(),
+                "cmd".to_string(),
+            ];
             args.extend(shell);
             (wt.to_string(), args)
         }
@@ -973,6 +1020,9 @@ pub async fn open_local_shell(path: String) -> Result<(), String> {
     ensure_ollama_running(&client).await?;
 
     tokio::task::spawn_blocking(move || -> Result<(), String> {
+        if redirection_guard_enforced() {
+            return Err("Windows turned on a protection (RedirectionGuard) for Claude Startup Kit after the update, so Gentle Shell cannot start from it. Quit Claude Startup Kit from the tray icon and open it again; this only happens after an automatic update.".to_string());
+        }
         let launcher = resolve_gentle_shell().ok_or_else(|| {
             "Gentle Shell is not installed. Install it with the official installer from github.com/Gentleman-Programming/gentle-shell/releases, then try again.".to_string()
         })?;
@@ -1203,7 +1253,7 @@ mod tests {
         assert_eq!(prog, "wt.exe");
         assert_eq!(
             args,
-            vec!["-d", ".", "cmd", "/k", gs, "--", "--model", "ollama/qwen4-pi"]
+            vec!["-w", "new", "-d", ".", "cmd", "/k", gs, "--", "--model", "ollama/qwen4-pi"]
         );
 
         // Without Windows Terminal: no `cmd /c start` re-parse, the visible
