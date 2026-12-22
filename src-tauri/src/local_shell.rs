@@ -219,6 +219,7 @@ fn qwen4_pi_model_entry() -> Value {
         "id": SHELL_MODEL,
         "name": "Qwen4 35B-A3B 128K (local)",
         "reasoning": true,
+        "input": ["text", "image"],
         "contextWindow": 131072,
         "maxTokens": 8192,
         "cost": {
@@ -1251,6 +1252,8 @@ mod tests {
         assert_eq!(models[0]["id"], "llama3:8b");
         assert_eq!(models[1]["id"], "qwen4-pi");
         assert_eq!(models[1]["contextWindow"], 131072);
+        // Without it Pi never sends images to the model, which does see them
+        assert_eq!(models[1]["input"], json!(["text", "image"]));
         assert_eq!(models[1]["name"], "Qwen4 35B-A3B 128K (local)");
         assert_eq!(models[2]["id"], "mistral");
     }
