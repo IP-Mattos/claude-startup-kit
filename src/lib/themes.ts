@@ -42,8 +42,8 @@ export const V3_THEME_OPTIONS: V3ThemeOption[] = [
 // a static asset from /public/companions). Themes without an entry keep the
 // user's chosen image.
 export const THEME_COMPANIONS: Partial<Record<V3Theme, string>> = {
-  "modern-light": "/companions/modern-light.png",
-  "modern-dark": "/companions/modern-dark.png",
+  "modern-light": "/companions/modern-light.webp",
+  "modern-dark": "/companions/modern-dark.webp",
 };
 
 // One-shot apply: load CSS + persist + set body attribute. Both the cycle
