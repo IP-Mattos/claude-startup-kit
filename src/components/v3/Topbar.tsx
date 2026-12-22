@@ -33,23 +33,32 @@ export function Topbar({
   const [maximized, setMaximized] = useState(false);
   // Live clock — updated once per second. Shown next to the window controls
   // so the data-dense theme (and anyone who likes it) gets a Bloomberg-style
-  // wall-clock readout. Hidden in CSS for themes where it would be visual
-  // noise; cheap to compute regardless.
+  // wall-clock readout. Stopped while the page is hidden (app in the tray).
   const [clock, setClock] = useState(() => formatClock(new Date()));
   useEffect(() => {
     const tick = () => setClock(formatClock(new Date()));
     // Align the first interval to the next whole second so subsequent ticks
     // happen on the second boundary (no drift in display vs the OS clock).
-    const now = Date.now();
-    const msToNextSecond = 1000 - (now % 1000);
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     let interval: ReturnType<typeof setInterval> | undefined;
-    const timeout = setTimeout(() => {
-      tick();
-      interval = setInterval(tick, 1000);
-    }, msToNextSecond);
-    return () => {
+    const stop = () => {
       clearTimeout(timeout);
-      if (interval) clearInterval(interval);
+      clearInterval(interval);
+    };
+    const sync = () => {
+      stop();
+      if (document.hidden) return;
+      tick();
+      timeout = setTimeout(() => {
+        tick();
+        interval = setInterval(tick, 1000);
+      }, 1000 - (Date.now() % 1000));
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      document.removeEventListener("visibilitychange", sync);
+      stop();
     };
   }, []);
   useEffect(() => {

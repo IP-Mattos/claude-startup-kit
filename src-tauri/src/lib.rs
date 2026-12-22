@@ -4140,8 +4140,17 @@ async fn fix_claude_vscode_extension() -> Result<String, String> {
     .map_err(|e| format!("task join: {e}"))?
 }
 
+/// Tells the page whether it can be seen. Hiding a window does not hide its webview: without
+/// this, the page keeps painting and running its timers at full rate while the app sits in the
+/// tray.
+fn set_page_visible(window: &tauri::WebviewWindow, visible: bool) {
+    let webview: &tauri::Webview = window.as_ref();
+    let _ = if visible { webview.show() } else { webview.hide() };
+}
+
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        set_page_visible(&w, true);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -8777,7 +8786,13 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
+                // The page is hidden only when the window is, so a failed hide never leaves a
+                // blank window on screen.
+                if window.hide().is_ok() {
+                    if let Some(w) = window.app_handle().get_webview_window(window.label()) {
+                        set_page_visible(&w, false);
+                    }
+                }
                 api.prevent_close();
             }
         })

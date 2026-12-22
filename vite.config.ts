@@ -1,12 +1,23 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
+// Every webview Tauri runs on reads woff2, so the woff fallback that @fontsource
+// lists next to each woff2 would only make the bundle bigger.
+const dropWoffFallback = (): Plugin => ({
+  name: "drop-woff-fallback",
+  enforce: "pre",
+  transform(code, id) {
+    if (!/[/\\]@fontsource[/\\].+\.css$/.test(id)) return;
+    return code.replace(/,\s*url\([^)]+\.woff\)\s*format\('woff'\)/g, "");
+  },
+});
+
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [react()],
+  plugins: [dropWoffFallback(), react()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
