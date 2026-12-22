@@ -43,6 +43,12 @@ thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
 
+# WebView2 memory level of the hidden window. Both must stay on the versions tauri
+# itself uses, or the types of `with_webview` stop matching (a compile error).
+[target."cfg(windows)".dependencies]
+webview2-com = "0.38"
+windows-core = "0.61"
+
 # Smaller executable: whole-program optimization and no symbols. `panic` stays at
 # "unwind" on purpose: a panicking command must surface as a join error (and the
 # caches recover their poisoned locks), not kill the app.

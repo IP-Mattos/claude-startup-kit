@@ -4142,10 +4142,37 @@ async fn fix_claude_vscode_extension() -> Result<String, String> {
 
 /// Tells the page whether it can be seen. Hiding a window does not hide its webview: without
 /// this, the page keeps painting and running its timers at full rate while the app sits in the
-/// tray.
+/// tray. A hidden page also gives back the memory it can rebuild later.
 fn set_page_visible(window: &tauri::WebviewWindow, visible: bool) {
     let webview: &tauri::Webview = window.as_ref();
     let _ = if visible { webview.show() } else { webview.hide() };
+    #[cfg(windows)]
+    let _ = window.with_webview(move |page| {
+        // A WebView2 runtime too old for this keeps its normal memory use.
+        let _ = set_low_memory(&page, !visible);
+    });
+}
+
+#[cfg(windows)]
+fn set_low_memory(page: &tauri::webview::PlatformWebview, low: bool) -> windows_core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    // SAFETY: plain COM calls on a live webview, on the UI thread `with_webview` runs in.
+    unsafe {
+        page.controller()
+            .CoreWebView2()?
+            .cast::<ICoreWebView2_19>()?
+            .SetMemoryUsageTargetLevel(level)
+    }
 }
 
 fn show_main_window(app: &tauri::AppHandle) {
